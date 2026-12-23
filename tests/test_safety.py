@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import dns.resolver
 import requests
 from openpyxl import load_workbook
 
@@ -23,7 +24,8 @@ from scraper.discovery.google_places import (
     discover_google_places,
     germany_tiles,
 )
-from scraper.enrichment.contacts import MAX_ATTEMPTS, enrich_contacts, extract_emails, find_contact_email
+from scraper.enrichment.contacts import MAX_ATTEMPTS, Page, enrich_contacts, extract_emails, inspect_website
+from scraper.enrichment.validation import accepts_mail
 from scraper.matching.relevance import classify_record
 from scraper.models import PlaceRecord
 from scraper.pipeline import NoRawDataError, process_raw_to_outputs, record_from_google_raw
@@ -34,6 +36,7 @@ JEWELRY = load_config(ROOT / "config" / "examples" / "juweliere_de.yaml")
 BERLIN = Tile(52.43, 13.28, 52.57, 13.53)
 POST = "scraper.discovery.google_places.requests.post"
 FETCH = "scraper.enrichment.contacts._fetch"
+MAIL_DNS = "scraper.enrichment.contacts.accepts_mail"
 
 
 class Response:
@@ -190,6 +193,87 @@ class ExportTests(TempDirCase):
 
 
 class ContactTests(TempDirCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.dns = patch(MAIL_DNS, side_effect=lambda domain: "tot" not in domain).start()
+        self.addCleanup(patch.stopall)
+
+    def inspect(self, pages: dict[str, str], website: str = "https://salon-maria.de", final: str = ""):
+        def fetch(url: str, **_: object) -> Page:
+            path = url.split("/", 3)[3]
+            if path not in pages:
+                raise requests.HTTPError("404")
+            return Page(pages[path], final or url)
+
+        with patch(FETCH, side_effect=fetch) as self.fetch:
+            result = inspect_website(website)
+        email = result.candidate
+        return result.status, email and email.email, email and email.email_status
+
+    def test_own_domain_beats_agency(self) -> None:
+        pages = {"": "info@agentur-web.de info@salon-maria.de"}
+        self.assertEqual(self.inspect(pages), ("ok", "info@salon-maria.de", "ok"))
+
+    def test_only_foreign_domain_is_unsure(self) -> None:
+        self.assertEqual(self.inspect({"": "info@agentur-web.de"}), ("ok", "info@agentur-web.de", "unsicher"))
+
+    def test_freemail_is_accepted(self) -> None:
+        self.assertEqual(self.inspect({"": "maria@gmx.de info@agentur-web.de"}), ("ok", "maria@gmx.de", "ok"))
+
+    def test_impressum_is_checked_before_deciding(self) -> None:
+        pages = {"": "datenschutz@salon-maria.de", "impressum": "info@salon-maria.de"}
+        self.assertEqual(self.inspect(pages), ("ok", "info@salon-maria.de", "ok"))
+
+    def test_linked_impressum_is_followed(self) -> None:
+        pages = {"": '<a href="/seiten/recht.html">Impressum</a>', "seiten/recht.html": "info@salon-maria.de"}
+        self.assertEqual(self.inspect(pages), ("ok", "info@salon-maria.de", "ok"))
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_dead_mail_domain_is_last_choice_and_marked(self) -> None:
+        self.assertEqual(self.inspect({"": "info@tot.de maria@gmx.de"}, "https://tot.de"), ("ok", "maria@gmx.de", "ok"))
+        self.assertEqual(self.inspect({"": "info@tot.de"}, "https://tot.de"), ("ok", "info@tot.de", "ungueltig"))
+
+    def test_unclear_dns_is_unsure(self) -> None:
+        self.dns.side_effect = lambda domain: None
+        self.assertEqual(self.inspect({"": "info@salon-maria.de"}), ("ok", "info@salon-maria.de", "unsicher"))
+
+    def test_redirect_target_counts_as_own_domain(self) -> None:
+        result = self.inspect({"": "info@maria-hair.de"}, final="https://www.maria-hair.de/")
+        self.assertEqual(result, ("ok", "info@maria-hair.de", "ok"))
+
+    def test_special_websites_get_a_status_and_no_email(self) -> None:
+        self.assertEqual(self.inspect({}, "https://www.facebook.com/maria"), ("social_media", None, None))
+        self.assertEqual(self.fetch.call_count, 0)
+        self.assertEqual(self.inspect({}, "https://www.treatwell.de/ort/maria"), ("portal", None, None))
+        parked = {"": "Diese Domain steht zum Verkauf. kontakt@domainhandel.de"}
+        self.assertEqual(self.inspect(parked), ("geparkt", None, None))
+        self.assertEqual(self.inspect({"": "x"}, final="https://sedo.com/search"), ("geparkt", None, None))
+
+    def test_status_is_exported_and_reused_without_network(self) -> None:
+        path = self.base / "contact.jsonl"
+        make = lambda: [PlaceRecord(website="https://salon-a.de"), PlaceRecord(website="https://weg.de"), PlaceRecord()]
+
+        def fetch(url: str, **_: object) -> Page:
+            if "weg.de" in url:
+                raise requests.ConnectionError("offline")
+            return Page("info@salon-a.de", url)
+
+        first = make()
+        with patch(FETCH, side_effect=fetch):
+            enrich_contacts(first, path)
+        self.assertEqual([r.website_status for r in first], ["ok", "nicht_erreichbar", "keine_website"])
+        again = make()
+        with patch(FETCH) as unused:
+            enrich_contacts(again, path, fetch_missing=False)
+        unused.assert_not_called()
+        self.assertEqual((again[0].email, again[0].email_status, again[0].website_status), ("info@salon-a.de", "ok", "ok"))
+        self.assertEqual(again[1].website_status, "nicht_erreichbar")
+
+    def test_old_checkpoint_without_status_is_checked_again(self) -> None:
+        (self.base / "contact.jsonl").write_text('{"website": "https://salon-a.de", "status": "done", "email": "x@alt.de"}\n')
+        with patch(FETCH, return_value=Page("info@salon-a.de", "https://www.salon-a.de/")):
+            self.assertEqual(self.enrich(), "info@salon-a.de")
+
     def enrich(self) -> str:
         record = PlaceRecord(firmenname="A", website="https://www.salon-a.de")
         enrich_contacts([record], self.base / "contact.jsonl")
@@ -199,7 +283,7 @@ class ContactTests(TempDirCase):
         with patch(FETCH, side_effect=requests.ConnectionError("offline")) as fetch:
             self.assertEqual(self.enrich(), "")
         self.assertEqual(fetch.call_count, 1)
-        with patch(FETCH, return_value="info@salon-a.de") as fetch:
+        with patch(FETCH, return_value=Page("info@salon-a.de", "https://www.salon-a.de/")) as fetch:
             self.assertEqual(self.enrich(), "info@salon-a.de")
         self.assertEqual(fetch.call_args.args[0], "https://www.salon-a.de/")
 
@@ -210,8 +294,7 @@ class ContactTests(TempDirCase):
         self.assertEqual(fetch.call_count, MAX_ATTEMPTS)
 
     def test_reachable_website_without_email_is_done(self) -> None:
-        with patch(FETCH, return_value="nichts"):
-            self.assertIsNone(find_contact_email("https://salon-a.de"))
+        self.assertEqual(self.inspect({"": "nichts"}), ("ok", None, None))
 
     def test_only_valid_emails_are_returned(self) -> None:
         html = (
@@ -220,6 +303,23 @@ class ContactTests(TempDirCase):
         )
         emails = {item.email for item in extract_emails(html, "u")}
         self.assertEqual(emails, {"info@a.de", "kontakt@salon.de"})
+
+
+class MailDnsTests(unittest.TestCase):
+    def check(self, *answers: object) -> bool | None:
+        accepts_mail.cache_clear()
+        self.addCleanup(accepts_mail.cache_clear)
+        with patch("scraper.enrichment.validation.dns.resolver.resolve", side_effect=answers):
+            return accepts_mail("salon.de")
+
+    def test_dns_answers(self) -> None:
+        mx = lambda host: [type("MX", (), {"exchange": host})()]
+        self.assertIs(self.check(mx("mail.salon.de.")), True)
+        self.assertIs(self.check(mx(".")), False)
+        self.assertIs(self.check(dns.resolver.NXDOMAIN()), False)
+        self.assertIs(self.check(dns.resolver.NoAnswer(), ["1.2.3.4"]), True)
+        self.assertIs(self.check(dns.resolver.NoAnswer(), dns.resolver.NoAnswer(), dns.resolver.NoAnswer()), False)
+        self.assertIsNone(self.check(dns.resolver.LifetimeTimeout(timeout=4, errors=[])))
 
 
 class CliTests(TempDirCase):

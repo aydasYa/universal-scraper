@@ -469,6 +469,7 @@ def _main() -> int:
     print("\nTESTLAUF fertig:" if config.test_data else "\nFertig:")
     print(f"  {stats['komplett']} komplett, {stats['manuelle_pruefung']} zu pruefen, {stats['aussortiert']} aussortiert")
     print(f"  {stats['mit_website']} mit Website, {stats['mit_email']} mit E-Mail")
+    print(f"  E-Mails: {stats['email_ok']} ok, {stats['email_unsicher']} unsicher, {stats['email_ungueltig']} ungueltig")
     print("  Excel:", Path(args.final_dir).resolve() / "alles_komplett.xlsx")
     if discovery and discovery.limit_reached:
         print("ACHTUNG: Anfragelimit erreicht, die Liste ist noch unvollstaendig. Ein erneuter Aufruf von 'run' setzt fort.")

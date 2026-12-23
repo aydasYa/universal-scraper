@@ -214,15 +214,14 @@ def process_raw_to_outputs(
     LOGGER.info("deduplicating records")
     deduped, discarded_duplicates = deduplicate_records(records, config.search_terms)
     LOGGER.info("deduplicated to %s records, discarded %s duplicates", len(deduped), len(discarded_duplicates))
-    if enrich_email:
-        LOGGER.info("starting contact enrichment for records with websites")
-        enrich_contacts(
-            deduped,
-            checkpoint_path=contact_checkpoint_path,
-            timeout=contact_timeout,
-            max_workers=contact_workers,
-        )
-        LOGGER.info("finished contact enrichment")
+    LOGGER.info("contact enrichment: %s", "checking websites" if enrich_email else "saved results only")
+    enrich_contacts(
+        deduped,
+        checkpoint_path=contact_checkpoint_path,
+        timeout=contact_timeout,
+        max_workers=contact_workers,
+        fetch_missing=enrich_email,
+    )
     komplett: list[PlaceRecord] = []
     manuell: list[PlaceRecord] = []
     aussortiert: list[PlaceRecord] = list(discarded_duplicates)
@@ -263,6 +262,9 @@ def process_raw_to_outputs(
         "aussortiert": len(aussortiert),
         "mit_website": sum(1 for r in deduped if r.website),
         "mit_email": sum(1 for r in deduped if r.email),
+        "email_ok": sum(1 for r in deduped if r.email_status == "ok"),
+        "email_unsicher": sum(1 for r in deduped if r.email_status == "unsicher"),
+        "email_ungueltig": sum(1 for r in deduped if r.email_status == "ungueltig"),
     }
     LOGGER.info("pipeline stats=%s", stats)
     return stats

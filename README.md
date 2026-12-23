@@ -26,7 +26,7 @@ In `.env` muss `PLACES_API_KEY` gesetzt werden. Secrets gehoeren nicht ins Repos
 2. Keyword-Provenienz pro Google Place ID zusammenfuehren
 3. Standorte konservativ deduplizieren
 4. Relevanz anhand des aktiven Suchprofils bewerten
-5. Websites aus Google Places nach E-Mail-Adressen durchsuchen
+5. Websites aus Google Places pruefen, nach E-Mail-Adressen durchsuchen und diese bewerten
 6. Final klassifizieren
 7. Drei getrennte XLSX-Dateien exportieren
 
@@ -84,7 +84,7 @@ koennen deshalb einzelne Treffer aus dem Nachbarortsteil dabei sein.
 | `python main.py plan` | Suche aus der Config und Kosten schaetzen | keine |
 | `python main.py run` | Suche aus der Config, fragt vor dem Start nach | bis `MAX_GOOGLE_ANFRAGEN` |
 | `python main.py status` | Fortschritt, Fehler, Trefferzahlen | keine |
-| `python main.py export` | Rohdaten zu Excel, ohne E-Mail-Suche | keine |
+| `python main.py export` | Rohdaten zu Excel, bereits gefundene E-Mails werden uebernommen | keine |
 | `python main.py enrich` | Rohdaten zu Excel, mit E-Mail-Suche | keine |
 
 `python main.py commands` zeigt dieselbe Uebersicht im Terminal.
@@ -214,6 +214,26 @@ Eine Zeile entspricht einem physischen Standort. Gleiche Google Place ID wird au
 
 Wenn Google Places eine Website liefert, werden Startseite und typische Kontakt-/Impressumsseiten per HTTP durchsucht. Erkannt werden `mailto:` und sichtbare E-Mail-Adressen. Fehlende E-Mail disqualifiziert keinen Standort.
 
+Stehen mehrere Adressen auf der Website, gilt: eigene Domain vor Freemail (z.B. gmx.de) vor fremder Domain. Reicht die Startseite nicht, werden auch verlinkte Kontakt- und Impressumsseiten geprueft.
+
+| `email_status` | Bedeutung |
+|---|---|
+| `ok` | Domain nimmt laut DNS Mails an und passt zur Website oder ist ein Freemail-Anbieter |
+| `unsicher` | fremde Domain (z.B. Webagentur) oder DNS gab keine klare Antwort |
+| `ungueltig` | Domain existiert nicht oder nimmt keine Mails an |
+
+| `website_status` | Bedeutung |
+|---|---|
+| `ok` | Website erreichbar |
+| `nicht_erreichbar` | kein Abruf moeglich; manche Websites blockieren auch automatische Zugriffe |
+| `social_media` | z.B. Facebook oder Instagram, keine eigene Website |
+| `portal` | Buchungs- oder Branchenportal, z.B. Treatwell |
+| `geparkt` | Domain steht zum Verkauf |
+| `nicht_geprueft` | noch kein Lauf mit E-Mail-Suche |
+| `keine_website` | Google nennt keine Website |
+
+Ob ein einzelnes Postfach existiert, wird nicht geprueft: Das ist ohne Testmail nicht sicher feststellbar. Checkpoints aus aelteren Versionen ohne diese Angaben werden bei der naechsten E-Mail-Suche einmal neu geprueft.
+
 Der Fortschritt wird unter `data/projects/<slug>/checkpoints/contact_enrichment.jsonl` gecached. Ein Abbruch waehrend des E-Mail-Crawlings verliert dadurch beim naechsten Lauf nicht mehr alle bereits geprueften Websites. Langsame Websites werden mit kurzem Timeout uebersprungen.
 
 Steuerbare Optionen:
@@ -226,7 +246,7 @@ Terminalmeldungen:
 
 ```text
 INFO contact enrichment pending websites=1114 records=1114 workers=4 timeout=5s
-INFO contact checkpoint done website=1/1114 records=1 url=https://www.example.de email=info@example.de
+INFO contact checkpoint done website=1/1114 records=1 url=https://www.example.de website_status=ok email=info@example.de (ok)
 INFO contact checkpoint skip 1605/1759 website=https://www.example.de email=yes
 ```
 

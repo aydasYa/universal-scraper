@@ -19,7 +19,9 @@ class PlaceRecord:
     telefon_international: str = ""
     website: str = ""
     website_quelle: str = ""
+    website_status: str = ""
     email: str = ""
+    email_status: str = ""
     email_quelle_url: str = ""
     email_typ: str = ""
     email_confidence: float | None = None

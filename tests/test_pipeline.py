@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 from scraper.config import BranchConfig, load_config
 from scraper.costs import estimate_google_places_cost
 from scraper.discovery.google_places import CheckpointStore, GooglePlacesClient, Tile, discover_google_places
-from scraper.enrichment.contacts import EmailCandidate, enrich_contacts
+from scraper.enrichment.contacts import EmailCandidate, WebsiteResult, enrich_contacts
 from scraper.export.xlsx import verify_workbook
 from scraper.matching.deduplicate import deduplicate_records
 from scraper.matching.normalize import normalize_domain, normalize_phone, normalize_url
@@ -388,13 +388,13 @@ search:
             checkpoint = Path(tmp) / "contact.jsonl"
             first = [PlaceRecord(firmenname="Salon", website="https://salon.example")]
             candidate = EmailCandidate("info@salon.example", "https://salon.example/kontakt", 0.9, "allgemein")
-            with patch("scraper.enrichment.contacts.find_contact_email", return_value=candidate) as finder:
+            with patch("scraper.enrichment.contacts.inspect_website", return_value=WebsiteResult("ok", candidate)) as finder:
                 enrich_contacts(first, checkpoint_path=checkpoint, timeout=1)
             self.assertEqual(first[0].email, "info@salon.example")
             self.assertEqual(finder.call_count, 1)
 
             second = [PlaceRecord(firmenname="Salon 2", website="https://salon.example")]
-            with patch("scraper.enrichment.contacts.find_contact_email") as finder_again:
+            with patch("scraper.enrichment.contacts.inspect_website") as finder_again:
                 enrich_contacts(second, checkpoint_path=checkpoint, timeout=1)
             self.assertEqual(second[0].email, "info@salon.example")
             finder_again.assert_not_called()
@@ -408,7 +408,7 @@ search:
             ]
             candidate = EmailCandidate("info@salon.example", "https://salon.example/kontakt", 0.9, "allgemein")
 
-            with patch("scraper.enrichment.contacts.find_contact_email", return_value=candidate) as finder:
+            with patch("scraper.enrichment.contacts.inspect_website", return_value=WebsiteResult("ok", candidate)) as finder:
                 enrich_contacts(records, checkpoint_path=checkpoint, timeout=1, max_workers=4)
 
             self.assertEqual(finder.call_count, 1)

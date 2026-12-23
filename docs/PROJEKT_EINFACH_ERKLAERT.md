@@ -139,6 +139,8 @@ Gesucht werden:
 - sichtbare E-Mail-Adressen
 - `mailto:`-Links
 
+Die Spalten `email_status` und `website_status` zeigen, wie verlaesslich das Ergebnis ist. Die Werte stehen in der README.
+
 Das ist optional. Ohne E-Mail bleibt ein Standort trotzdem gueltig.
 
 ### Schritt 6: Export
@@ -231,6 +233,7 @@ universal-scraper/
       google_places.py
     enrichment/
       contacts.py
+      validation.py
     export/
       xlsx.py
     matching/
