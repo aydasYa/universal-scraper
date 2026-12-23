@@ -16,7 +16,9 @@ BASE_COLUMNS = [
     "hausnummer",
     "plz",
     "ort",
+    "ortsteil",
     "bundesland",
+    "land",
     "telefon",
     "telefon_international",
     "website",
@@ -49,7 +51,8 @@ DISCARDED_COLUMNS = ["aussortiert_grund", "aussortiert_details", "duplikat_von"]
 
 def _columns(search_terms: list[str], extra: list[str] | None = None) -> list[str]:
     keyword_columns = ["kw_" + term.lower().replace(" ", "_").replace("-", "_") for term in search_terms]
-    return BASE_COLUMNS[:24] + keyword_columns + BASE_COLUMNS[24:] + (extra or [])
+    split_at = BASE_COLUMNS.index("anzahl_suchbegriffe") + 1
+    return BASE_COLUMNS[:split_at] + keyword_columns + BASE_COLUMNS[split_at:] + (extra or [])
 
 
 def _keyword_overlap_columns(search_terms: list[str]) -> list[str]:

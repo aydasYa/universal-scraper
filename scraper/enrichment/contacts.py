@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import unquote, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -23,6 +23,15 @@ PREFERRED_PREFIXES = ("info@", "kontakt@", "office@", "hallo@", "hello@", "termi
 LOW_PRIORITY_PREFIXES = ("datenschutz@", "privacy@", "presse@", "bewerbung@")
 CONTACT_PATHS = ["", "kontakt", "kontakt/", "impressum", "impressum/", "ueber-uns", "about", "contact"]
 DEFAULT_TIMEOUT_SECONDS = 5
+MAX_ATTEMPTS = 3
+AT_RE = re.compile(r"\s*[\(\[]\s*at\s*[\)\]]\s*", re.I)
+DOT_RE = re.compile(r"\s*[\(\[]\s*(?:dot|punkt)\s*[\)\]]\s*", re.I)
+PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.de", "beispiel.de", "domain.de", "domain.com"}
+FILE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
+
+
+class ContactFetchError(RuntimeError):
+    """Website war nicht abrufbar; das ist etwas anderes als "keine E-Mail gefunden"."""
 
 
 @dataclass(frozen=True)
@@ -63,9 +72,12 @@ class ContactCheckpointStore:
 
     def get_done(self, website: str) -> dict | None:
         record = self.records.get(self._key(website))
-        if record and record.get("status") == "done":
+        if record and (record.get("status") == "done" or record.get("attempts", 0) >= MAX_ATTEMPTS):
             return record
         return None
+
+    def attempts(self, website: str) -> int:
+        return int((self.records.get(self._key(website)) or {}).get("attempts", 0))
 
     def write(self, website: str, candidate: EmailCandidate | None, status: str, **extra: object) -> None:
         normalized_website = self._key(website)
@@ -85,7 +97,7 @@ class ContactCheckpointStore:
 
 def _fetch(url: str, timeout: int = DEFAULT_TIMEOUT_SECONDS, session: requests.Session | None = None) -> str:
     requester = session or requests
-    response = requester.get(url, timeout=timeout, headers={"User-Agent": "FriseurScraper/1.0"})
+    response = requester.get(url, timeout=timeout, headers={"User-Agent": "StandortScraper/1.0"})
     response.raise_for_status()
     content_type = response.headers.get("content-type", "")
     if "text/html" not in content_type and "text/plain" not in content_type:
@@ -102,15 +114,21 @@ def _candidate_score(email: str) -> tuple[float, str]:
     return 0.65, "unklar"
 
 
+def _clean_email(value: str) -> str:
+    email = unquote(value).strip().strip(".").lower()
+    if not EMAIL_RE.fullmatch(email) or email.endswith(FILE_SUFFIXES):
+        return ""
+    return "" if email.rsplit("@", 1)[1] in PLACEHOLDER_DOMAINS else email
+
+
 def extract_emails(html: str, source_url: str) -> list[EmailCandidate]:
     soup = BeautifulSoup(html, "html.parser")
-    text = soup.get_text(" ")
+    text = DOT_RE.sub(".", AT_RE.sub("@", soup.get_text(" ")))
     mailtos = [link.get("href", "")[7:].split("?", 1)[0] for link in soup.select('a[href^="mailto:"]')]
     emails = set(mailtos)
     emails.update(match.group(1) for match in EMAIL_RE.finditer(text))
     candidates: list[EmailCandidate] = []
-    for email in emails:
-        normalized = email.strip().lower()
+    for normalized in sorted({_clean_email(email) for email in emails}):
         if not normalized:
             continue
         confidence, email_type = _candidate_score(normalized)
@@ -118,21 +136,43 @@ def extract_emails(html: str, source_url: str) -> list[EmailCandidate]:
     return sorted(candidates, key=lambda item: item.confidence, reverse=True)
 
 
+def _contact_urls(website: str) -> list[str]:
+    url = website.strip()
+    if not re.match(r"^https?://", url, flags=re.I):
+        url = "https://" + url
+    parsed = urlparse(url)
+    if not parsed.netloc:
+        return []
+    # Zuerst die Original-URL: Manche Websites sind nur mit "www." oder Unterpfad erreichbar.
+    root = f"{parsed.scheme}://{parsed.netloc}/"
+    original = url.split("#", 1)[0] if parsed.path else root
+    return list(dict.fromkeys([original, *(root + path for path in CONTACT_PATHS)]))
+
+
 def find_contact_email(website: str, timeout: int = DEFAULT_TIMEOUT_SECONDS) -> EmailCandidate | None:
-    website = normalize_url(website)
     if not website:
         return None
+    reached = False
+    last_error: Exception | None = None
     with requests.Session() as session:
-        for path in CONTACT_PATHS:
-            url = urljoin(website.rstrip("/") + "/", path)
+        for url in _contact_urls(website):
             try:
                 html = _fetch(url, timeout=timeout, session=session)
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last_error = exc
+                if not reached:
+                    break  # Server nicht erreichbar: weitere Unterseiten kosten nur Zeit.
+                continue
             except Exception as exc:
                 LOGGER.debug("contact fetch failed url=%s error=%s", url, exc)
+                last_error = exc
                 continue
+            reached = True
             candidates = extract_emails(html, url)
             if candidates:
                 return candidates[0]
+    if not reached and last_error:
+        raise ContactFetchError(str(last_error)) from last_error
     return None
 
 
@@ -206,17 +246,11 @@ def enrich_contacts(
             candidate.email if candidate else "none",
         )
 
-    if max_workers == 1:
-        for done_count, website in enumerate(pending, start=1):
-            LOGGER.info("contact enrichment website=%s/%s url=%s", done_count, len(pending), website)
-            finish_website(done_count, website, find_contact_email(website, timeout=timeout))
-        return
-
     executor = ThreadPoolExecutor(max_workers=max_workers)
     try:
         future_to_website = {
-            executor.submit(find_contact_email, website, timeout=timeout): website
-            for website in pending
+            executor.submit(find_contact_email, group[0][1].website, timeout=timeout): website
+            for website, group in pending.items()
         }
         for done_count, future in enumerate(as_completed(future_to_website), start=1):
             website = future_to_website[future]
@@ -224,7 +258,7 @@ def enrich_contacts(
                 candidate = future.result()
             except Exception as exc:
                 LOGGER.warning("contact enrichment failed url=%s error=%s", website, exc)
-                checkpoints.write(website, None, "error", error=str(exc))
+                checkpoints.write(website, None, "error", error=str(exc), attempts=checkpoints.attempts(website) + 1)
                 continue
             finish_website(done_count, website, candidate)
     except KeyboardInterrupt:

@@ -49,146 +49,91 @@ data/projects/friseursalons_de/checkpoints/
 
 Aenderungen an Deduping, Klassifizierung oder XLSX-Export koennen aus vorhandenen Rohdaten erneut verarbeitet werden, ohne Google erneut abzufragen.
 
-## Suchprofil wechseln
+## Config einstellen
 
-Du bearbeitest nur:
+Alles ausser dem API-Key steht in [config/active.yaml](config/active.yaml):
 
-```text
-config/active.yaml
-```
+| Einstellung | Bedeutung |
+|---|---|
+| `PROJEKT_NAME` | Name und Ergebnisordner, z.B. `Juweliere DE` -> `data/projects/juweliere_de/` |
+| `SUCHBEGRIFFE` | jeder Begriff wird einzeln bei Google gesucht |
+| `DE_WEIT` | `true` = ganz Deutschland, `false` = nur `ORTE` |
+| `ORTE` | Stadt, Gemeinde oder Ortsteil wie `Brackwede`; bei haeufigen Namen genauer: `Mitte, Berlin` |
+| `TESTLAUF` | `true` = Probelauf nur mit `ORTE`, hoechstens 20 Anfragen |
+| `GOOGLE_KATEGORIE` | Google-Typ wie `hair_salon`, darf leer sein |
+| `PASST`, `UNSICHER`, `PASST_NICHT` | optional: Begriffe, die Treffer auf die drei Excel-Dateien verteilen |
+| `MAX_GOOGLE_ANFRAGEN` | Limit pro Lauf, `0` = kein Limit |
+| `EMAILS_SUCHEN` | Websites nach E-Mails durchsuchen |
 
-Minimum:
+Vorlagen liegen unter `config/examples/`. Optionen im Terminal wie `--max-requests` haben Vorrang vor der Config.
+Das alte Format mit `project:` und `search:` funktioniert weiter.
 
-```yaml
-project:
-  slug: juweliere_de
-  name: Juweliere Deutschland
+Vor jedem Lauf zeigt das Programm Anfragen und Kosten als Spanne; `run` startet erst nach `ja`.
 
-search:
-  terms:
-    - Juwelier
-    - Goldschmied
-```
+Bei der Ortssuche fragt das Programm jeden neuen Ort einmal bei Google ab und merkt sich ihn. Findet es einen Ort
+nicht, stoppt es vor der Suche. Treffer aus anderen Orten landen in `aussortiert.xlsx`, unklare in der
+manuellen Pruefung. Nennt Google keinen Ortsteil, entscheidet die Lage im rechteckigen Kartenausschnitt; am Rand
+koennen deshalb einzelne Treffer aus dem Nachbarortsteil dabei sein.
 
-Empfohlen mit Google-Type-Filter und Relevanzregeln:
+## Befehle
 
-```yaml
-project:
-  slug: juweliere_de
-  name: Juweliere Deutschland
-  category: juweliere
+| Befehl | Zweck | Google-Anfragen |
+|---|---|---|
+| `python main.py check` | Config, API-Key und vorhandene Daten pruefen | keine (mit `--online` eine) |
+| `python main.py projects` | alle Suchprofile anzeigen | keine |
+| `python main.py plan` | Suche aus der Config und Kosten schaetzen | keine |
+| `python main.py run` | Suche aus der Config, fragt vor dem Start nach | bis `MAX_GOOGLE_ANFRAGEN` |
+| `python main.py status` | Fortschritt, Fehler, Trefferzahlen | keine |
+| `python main.py export` | Rohdaten zu Excel, ohne E-Mail-Suche | keine |
+| `python main.py enrich` | Rohdaten zu Excel, mit E-Mail-Suche | keine |
 
-search:
-  terms:
-    - Juwelier
-    - Goldschmied
-    - Schmuckgeschaeft
-    - Trauringe
-    - Uhren Schmuck
+`python main.py commands` zeigt dieselbe Uebersicht im Terminal.
 
-google:
-  included_type: jewelry_store
+Empfohlene Reihenfolge: `check`, `plan`, `run`.
 
-relevance:
-  positive_terms:
-    - jewelry_store
-    - juwelier
-    - goldschmied
-    - schmuck
-
-  uncertain_terms:
-    - accessoires
-    - mode
-
-  negative_terms:
-    - pawn_shop
-    - bank
-```
-
-Optionale Felder duerfen fehlen:
-
-- `google.included_type` fehlt: Google sucht ohne Type-Filter.
-- `relevance.positive_terms` fehlt: Suchbegriffe plus optionaler Google-Type zaehlen positiv.
-- `relevance.uncertain_terms` fehlt: keine unsicheren Begriffe.
-- `relevance.negative_terms` fehlt: keine negativen Begriffe.
-
-## Klare Kurzbefehle
-
-Die alten Flags funktionieren weiter. Fuer den Alltag sind diese Kurzbefehle einfacher:
+### Suchprofil pro Befehl waehlen
 
 ```bash
-python main.py commands
+python main.py plan --project juweliere_de
 ```
+
+`--project` sucht den Slug in `config/` und `config/examples/`. Ohne `--project` gilt `config/active.yaml`.
+
+### Limit fuer Google-Anfragen
+
+Jeder Lauf stoppt bei `MAX_GOOGLE_ANFRAGEN` (ohne Angabe nach 1000), der Testlauf nach 20. Wiederholungen nach Fehlern zaehlen mit.
+Das gilt auch fuer die Langform `--country germany --full-run`.
 
 ```bash
-python main.py export
+python main.py run --max-requests 500
 ```
 
-Verarbeitet vorhandene Rohdaten des aktiven Suchprofils schnell zu Excel, ohne Google und ohne Website-Crawling.
+`--max-requests 0` schaltet das Limit aus. Ist es erreicht, wird aus den bisherigen Daten Excel erzeugt; ein erneuter
+`run` setzt fort. Das Limit gilt pro Lauf, das Google-Freikontingent dagegen pro Monat.
 
-```bash
-python main.py enrich
-```
+### Testlauf
 
-Verarbeitet vorhandene Rohdaten des aktiven Suchprofils zu Excel und durchsucht vorhandene Websites nach E-Mail-Adressen. Fortschritt wird im Contact-Checkpoint gespeichert.
+Trage unter `ORTE` einen Zielort ein und stelle `TESTLAUF: true`. Danach normal `plan` und `run` nutzen. Es laeuft alles
+wie sonst, aber mit deutlichem Hinweis `TESTLAUF`, hoechstens 20 Google-Anfragen und eigenen Daten unter
+`data/projects/<slug>/test/`. Auch bei `DE_WEIT: true` wird dann nur in `ORTE` gesucht.
 
-```bash
-python main.py test
-```
+### Verhalten bei Fehlern
 
-Sicherer kleiner Berlin-Testlauf mit Google Places, `--limit-tiles 1` und `--resume`.
+- Falscher Key oder ungueltige Anfrage: sofortiger Stopp mit der Meldung von Google.
+- Fuenf fehlgeschlagene Suchen in Folge: Stopp.
+- Fehler auf einer Folgeseite: bereits geladene Treffer bleiben, die Kachel wird beim naechsten Lauf wiederholt.
+- Keine Rohdaten: Es wird nichts geschrieben, vorhandene Excel-Dateien bleiben erhalten.
 
-```bash
-python main.py plan
-```
+### Bewertung
 
-Deutschlandlauf planen und Kosten schaetzen, ohne API-Aufrufe.
+Der Suchbegriff, ueber den ein Ort gefunden wurde, zaehlt nicht als Beleg fuer die Branche. Entscheidend sind Name und
+Google-Typen; der Google-Haupttyp zaehlt am staerksten. Standorte ausserhalb Deutschlands werden aussortiert.
+Setze deshalb fuer neue Branchen `GOOGLE_KATEGORIE`.
 
-Der bewusste Deutschlandlauf bleibt absichtlich die explizite Langform, weil er kostenpflichtige Google-API-Aufrufe ausloesen kann:
+### Experimentell: feste Gebietsgrenze
 
-```bash
-python main.py --country germany --full-run --resume
-```
-
-Bei jedem Lauf zeigt die CLI Modus, Projekt, Suchbegriffe, Rohdatenordner, Outputordner, Reports, Discovery-Status, Checkpoints und E-Mail-Enrichment-Einstellungen an.
-
-## Sicherer Testlauf
-
-```bash
-python main.py test
-```
-
-Plan anzeigen, ohne API-Kosten:
-
-```bash
-python main.py --test-region berlin --limit-tiles 1 --dry-run
-```
-
-Der Dry Run zeigt Suchmodus, Keywords, Kacheln, Mindestzahl der Text-Search-Abfragen und eine Google-Places-Kostenschaetzung. Der Standardlauf fragt Website und Telefonnummer direkt in Text Search (New) ab; dadurch wird die Text Search Enterprise SKU angesetzt und es werden keine separaten Place-Details-Abfragen pro Treffer kalkuliert.
-
-Die API-Feldmaske steht in `scraper/discovery/google_places.py` als `TEXT_SEARCH_FIELD_MASK`. Sie enthaelt aktuell `places.id`, `places.displayName`, `places.formattedAddress`, `places.addressComponents`, `places.location`, `places.primaryType`, `places.types`, `places.businessStatus`, `places.googleMapsUri`, `places.websiteUri`, `places.nationalPhoneNumber`, `places.internationalPhoneNumber` und `nextPageToken`.
-
-```bash
-python main.py --country germany --full-run --dry-run
-```
-
-Nur vorhandene Rohdaten weiterverarbeiten:
-
-```bash
-python main.py export
-```
-
-## Bewusster Deutschlandlauf
-
-Ein kompletter Lauf startet nur explizit:
-
-```bash
-python main.py --country germany --full-run --resume
-```
-
-Vor dem Start werden Suchbegriffe, Grundkacheln und die geschaetzte Mindestzahl an API-Abfragen angezeigt. Pagination und Splits koennen weitere kostenpflichtige Text-Search-Abfragen verursachen.
-
-Waehrend der Discovery loggt die CLI aktuelles Keyword, Kachel-ID, Trefferzahl, neue/bekannte Place IDs, Gesamtzahl eindeutiger Places, Splits und Checkpoint-Status.
+`--strict-area` laesst Google nur Treffer innerhalb der Kachel liefern. Das kann doppelte Treffer sparen, wurde aber
+noch nicht mit echten Daten verglichen. Deshalb ist es standardmaessig aus.
 
 ### Smart-Split gegen Rohduplikate
 
@@ -216,7 +161,7 @@ Das kann mehr Treffer in Grenzfaellen finden, erzeugt aber deutlich mehr Rohdupl
 
 Google-Checkpoints werden unter `data/projects/<slug>/checkpoints/google_places.jsonl` gespeichert. Der Schluessel besteht aus `keyword + tile`. Mit `--resume` werden erfolgreiche Keyword/Kachel-Kombinationen uebersprungen.
 
-Contact-Checkpoints werden unter `data/projects/<slug>/checkpoints/contact_enrichment.jsonl` gespeichert. Bereits gepruefte Websites werden beim naechsten Lauf wiederverwendet, auch wenn keine E-Mail gefunden wurde.
+Contact-Checkpoints werden unter `data/projects/<slug>/checkpoints/contact_enrichment.jsonl` gespeichert. Bereits gepruefte Websites werden beim naechsten Lauf wiederverwendet, auch wenn keine E-Mail gefunden wurde. Nicht erreichbare Websites werden in spaeteren Laeufen erneut versucht, insgesamt hoechstens dreimal.
 
 Abbruchverhalten:
 

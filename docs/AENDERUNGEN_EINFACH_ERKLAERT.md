@@ -41,8 +41,8 @@ Er macht:
 - keine neue Google-Abfrage
 
 - schnelle Verarbeitung der vorhandenen Dateien
-- neue Excel-Dateien in `data/final/`
-- neuen Keyword-Report in `data/reports/`
+- neue Excel-Dateien in `data/projects/<slug>/final/`
+- neuen Keyword-Report in `data/projects/<slug>/reports/`
 
 ### 3. Vorhandene Rohdaten plus E-Mail-Suche
 
@@ -78,15 +78,15 @@ Wichtig: Dieser Befehl macht keine echten API-Abfragen.
 ### 5. Sicherer kleiner Test
 
 ```bash
-python main.py test
+python main.py run
 ```
 
-Startet einen kleinen Berlin-Testlauf.
+Startet mit `TESTLAUF: true` in der Config einen kleinen Testlauf fuer die eingetragenen `ORTE`.
 
 ### 6. Echter Deutschlandlauf
 
 ```bash
-python main.py --country germany --full-run --resume
+python main.py run
 ```
 
 Dieser Befehl bleibt absichtlich lang, weil er kostenpflichtige Google-API-Aufrufe ausloesen kann.
@@ -125,7 +125,7 @@ Nur dann wird eine dichte Unterkachel weiter geteilt.
 Wenn du ausnahmsweise die alte maximale Suchbreite willst:
 
 ```bash
-python main.py --country germany --full-run --resume --no-smart-split
+python main.py run --no-smart-split
 ```
 
 Das kann mehr API-Aufrufe und mehr Rohduplikate erzeugen.
@@ -191,13 +191,13 @@ Stattdessen kommt ein kurzer Hinweis, dass fertige Checkpoints erhalten bleiben.
 Google-Discovery:
 
 ```text
-data/checkpoints/google_places.jsonl
+data/projects/<slug>/checkpoints/google_places.jsonl
 ```
 
 Website-/E-Mail-Suche:
 
 ```text
-data/checkpoints/contact_enrichment.jsonl
+data/projects/<slug>/checkpoints/contact_enrichment.jsonl
 ```
 
 Wenn ein Schritt fertig ist, wird er sofort in den Checkpoint geschrieben.
@@ -217,10 +217,10 @@ Stattdessen wird erst eine temporaere Datei geschrieben. Erst wenn sie vollstaen
 Das schuetzt zum Beispiel:
 
 ```text
-data/final/alles_komplett.xlsx
-data/final/manuelle_pruefung.xlsx
-data/final/aussortiert.xlsx
-data/reports/keyword_statistik.xlsx
+data/projects/<slug>/final/alles_komplett.xlsx
+data/projects/<slug>/final/manuelle_pruefung.xlsx
+data/projects/<slug>/final/aussortiert.xlsx
+data/projects/<slug>/reports/keyword_statistik.xlsx
 ```
 
 #### 4. Kaputte JSONL-Restzeilen werden uebersprungen
@@ -236,7 +236,7 @@ Jetzt wird so eine kaputte Zeile uebersprungen und als Warnung geloggt.
 Datei:
 
 ```text
-data/reports/keyword_statistik.xlsx
+data/projects/<slug>/reports/keyword_statistik.xlsx
 ```
 
 Vorher gab es die Spalte:
@@ -420,5 +420,5 @@ python main.py plan
 Wenn du wirklich deutschlandweit neue Google-Daten holen willst:
 
 ```bash
-python main.py --country germany --full-run --resume
+python main.py run
 ```

@@ -1,38 +1,65 @@
-project:
-  slug: juweliere_de
-  name: Juweliere Deutschland
-  category: juweliere
+# ============================================================
+# 1. WAS SUCHST DU?
+# ============================================================
+PROJEKT_NAME: Juweliere DE   # jeder Name bekommt einen eigenen Ergebnisordner
 
-search:
-  terms:
-    - Juwelier
-    - Goldschmied
-    - Schmuckgeschaeft
-    - Trauringe
-    - Uhren Schmuck
+SUCHBEGRIFFE:             # jeder Begriff wird einzeln bei Google gesucht
+  - Juwelier
+  - Goldschmied
+  - Schmuckgeschaeft
+  - Trauringe
+  - Uhren Schmuck
 
-google:
-  included_type: jewelry_store
+# ============================================================
+# 2. WO SUCHST DU?
+# ============================================================
+DE_WEIT: true            # true  = ganz Deutschland, ORTE wird ignoriert
+                          # false = nur die Eintraege unter ORTE
 
-relevance:
-  positive_terms:
-    - jewelry_store
-    - juwelier
-    - goldschmied
-    - schmuck
-    - schmuckgeschaeft
-    - trauringe
-    - uhren
+ORTE:                     # Stadt, Gemeinde oder nur ein Ortsteil, ein oder mehrere Eintraege
+                          # gibt es den Namen oefter, Stadt dazuschreiben: Mitte, Berlin
+                          # Zum Testen kannst du hier auch nur einen Zielort angeben
+                          # (Stadt, Dorf, Ortsteil ...) und TESTLAUF auf true stellen
+  - Berlin
 
-  uncertain_terms:
-    - accessoires
-    - mode
-    - gift_shop
-    - geschenkartikel
+TESTLAUF: false           # true  = Probelauf nur mit ORTE (auch bei DE_WEIT: true),
+                          #         hoechstens 20 Google-Anfragen, eigener Ergebnisordner
+                          # false = normaler Lauf
 
-  negative_terms:
-    - pawn_shop
-    - bank
-    - shopping_mall
-    - clothing_store
-    - fashion
+# ============================================================
+# 3. KOSTEN UND E-MAILS
+# ============================================================
+MAX_GOOGLE_ANFRAGEN: 1000  # danach stoppt der Lauf; 0 = kein Limit
+EMAILS_SUCHEN: true       # Websites nach E-Mails durchsuchen
+
+# ============================================================
+# 4. TREFFER SORTIEREN
+# ============================================================
+GOOGLE_KATEGORIE: jewelry_store   # Google-Typ der Branche; leer lassen = keine Kategorie vorgeben
+
+# Optional, nur zum Feineinstellen. Google liefert auch Unpassendes mit,
+# z.B. ein Nagelstudio bei "Friseursalon". Diese Listen entscheiden, in
+# welcher Excel-Datei ein Treffer landet. Ohne sie zaehlen die Suchbegriffe
+# und die Google-Kategorie; Unklares kommt in die manuelle Pruefung.
+
+PASST:                    # spricht fuer einen Treffer (Name oder Google-Typ)
+  - jewelry_store
+  - juwelier
+  - goldschmied
+  - schmuck
+  - schmuckgeschaeft
+  - trauringe
+  - uhren
+
+UNSICHER:                 # spricht eher fuer manuelle Pruefung
+  - accessoires
+  - mode
+  - gift_shop
+  - geschenkartikel
+
+PASST_NICHT:              # spricht stark gegen einen Treffer
+  - pawn_shop
+  - bank
+  - shopping_mall
+  - clothing_store
+  - fashion

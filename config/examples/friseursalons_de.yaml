@@ -1,46 +1,73 @@
-project:
-  slug: friseursalons_de
-  name: Friseursalons Deutschland
-  category: friseure
+# ============================================================
+# 1. WAS SUCHST DU?
+# ============================================================
+PROJEKT_NAME: Friseursalons DE   # jeder Name bekommt einen eigenen Ergebnisordner
 
-search:
-  terms:
-    - Herrenfriseur
-    - Barbershop
-    - Damenfriseur
-    - Friseursalon
+SUCHBEGRIFFE:             # jeder Begriff wird einzeln bei Google gesucht
+  - Herrenfriseur
+  - Barbershop
+  - Damenfriseur
+  - Friseursalon
 
-google:
-  included_type: hair_salon
+# ============================================================
+# 2. WO SUCHST DU?
+# ============================================================
+DE_WEIT: true            # true  = ganz Deutschland, ORTE wird ignoriert
+                          # false = nur die Eintraege unter ORTE
 
-relevance:
-  positive_terms:
-    - hair_salon
-    - hair_care
-    - barber_shop
-    - friseur
-    - friseursalon
-    - herrenfriseur
-    - damenfriseur
-    - barbershop
-    - barber
-    - coiffeur
+ORTE:                     # Stadt, Gemeinde oder nur ein Ortsteil, ein oder mehrere Eintraege
+                          # gibt es den Namen oefter, Stadt dazuschreiben: Mitte, Berlin
+                          # Zum Testen kannst du hier auch nur einen Zielort angeben
+                          # (Stadt, Dorf, Ortsteil ...) und TESTLAUF auf true stellen
+  - Berlin
 
-  uncertain_terms:
-    - beauty_salon
-    - beautician
-    - spa
-    - kosmetik
-    - nail_salon
-    - nails
-    - nagel
-    - wimpern
+TESTLAUF: false           # true  = Probelauf nur mit ORTE (auch bei DE_WEIT: true),
+                          #         hoechstens 20 Google-Anfragen, eigener Ergebnisordner
+                          # false = normaler Lauf
 
-  negative_terms:
-    - car_repair
-    - towing
-    - restaurant
-    - lodging
-    - dentist
-    - doctor
-    - real_estate_agency
+# ============================================================
+# 3. KOSTEN UND E-MAILS
+# ============================================================
+MAX_GOOGLE_ANFRAGEN: 1000  # danach stoppt der Lauf; 0 = kein Limit
+EMAILS_SUCHEN: true       # Websites nach E-Mails durchsuchen
+
+# ============================================================
+# 4. TREFFER SORTIEREN
+# ============================================================
+GOOGLE_KATEGORIE: hair_salon   # Google-Typ der Branche; leer lassen = keine Kategorie vorgeben
+
+# Optional, nur zum Feineinstellen. Google liefert auch Unpassendes mit,
+# z.B. ein Nagelstudio bei "Friseursalon". Diese Listen entscheiden, in
+# welcher Excel-Datei ein Treffer landet. Ohne sie zaehlen die Suchbegriffe
+# und die Google-Kategorie; Unklares kommt in die manuelle Pruefung.
+
+PASST:                    # spricht fuer einen Treffer (Name oder Google-Typ)
+  - hair_salon
+  - hair_care
+  - barber_shop
+  - friseur
+  - friseursalon
+  - herrenfriseur
+  - damenfriseur
+  - barbershop
+  - barber
+  - coiffeur
+
+UNSICHER:                 # spricht eher fuer manuelle Pruefung
+  - beauty_salon
+  - beautician
+  - spa
+  - kosmetik
+  - nail_salon
+  - nails
+  - nagel
+  - wimpern
+
+PASST_NICHT:              # spricht stark gegen einen Treffer
+  - car_repair
+  - towing
+  - restaurant
+  - lodging
+  - dentist
+  - doctor
+  - real_estate_agency

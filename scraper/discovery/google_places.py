@@ -4,8 +4,9 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -35,6 +36,34 @@ TEXT_SEARCH_FIELD_MASK = ",".join(
         "nextPageToken",
     ]
 )
+
+MAX_PAGES_PER_SEARCH = 3
+MAX_CONSECUTIVE_ERRORS = 5
+RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+class GoogleApiFatalError(RuntimeError):
+    """Fehler, der jede weitere Anfrage ebenso treffen wuerde (Key, Rechte, ungueltige Anfrage)."""
+
+
+class RequestLimitReached(RuntimeError):
+    """Das mit max_requests gesetzte Budget ist aufgebraucht."""
+
+
+class PartialSearchError(RuntimeError):
+    """Eine Folgeseite ist fehlgeschlagen; die bereits geladenen Treffer bleiben erhalten."""
+
+    def __init__(self, places: list[dict[str, Any]], cause: Exception):
+        super().__init__(str(cause))
+        self.places = places
+        self.cause = cause
+
+
+@dataclass
+class DiscoveryResult:
+    records: list[dict[str, Any]] = field(default_factory=list)
+    errors: int = 0
+    limit_reached: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,12 +122,9 @@ def germany_tiles(step_degrees: float = 1.0, overlap_degrees: float = 0.08) -> l
     return tiles
 
 
-def berlin_test_tiles() -> list[Tile]:
-    return [Tile(52.43, 13.28, 52.57, 13.53)]
-
-
 def _raw_file_for(raw_path: Path, keyword: str, tile: Tile) -> Path:
-    return raw_path / f"{keyword.lower()}_{tile.id}.jsonl"
+    safe_keyword = re.sub(r'[\\/:*?"<>|]', "_", keyword.lower())
+    return raw_path / f"{safe_keyword}_{tile.id}.jsonl"
 
 
 def _place_id_from_raw(raw: dict[str, Any]) -> str:
@@ -174,11 +200,53 @@ class CheckpointStore:
         append_jsonl(self.path, record)
 
 
+def _error_message(response: Any) -> str:
+    try:
+        return str(response.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "keine Details von Google"
+
+
+def remaining_requests(
+    search_terms: Iterable[str],
+    tiles: list[Tile],
+    checkpoint_path: str | Path,
+    resume: bool,
+    max_split_depth: int,
+    included_type: str = "",
+) -> tuple[int, int]:
+    """Mindest- und Hoechstzahl noch offener Anfragen (ohne Wiederholungen nach Fehlern)."""
+    done = CheckpointStore(checkpoint_path).records if resume and Path(checkpoint_path).exists() else {}
+    minimum = maximum = 0
+    for keyword in search_terms:
+        queue = list(tiles)
+        while queue:
+            tile = queue.pop()
+            record = done.get(CheckpointStore.make_key(keyword, tile))
+            if record and record.get("status") == "done" and record.get("included_type", included_type) == included_type:
+                if record.get("split") and tile.depth < max_split_depth:
+                    queue.extend(tile.split())
+                continue
+            minimum += 1
+            maximum += MAX_PAGES_PER_SEARCH * sum(4**level for level in range(max_split_depth - tile.depth + 1))
+    return minimum, maximum
+
+
 class GooglePlacesClient:
-    def __init__(self, api_key: str | None = None, timeout: int = 20, max_retries: int = 3):
-        self.api_key = api_key or os.getenv("PLACES_API_KEY")
+    def __init__(
+        self,
+        api_key: str | None = None,
+        timeout: int = 20,
+        max_retries: int = 3,
+        max_requests: int | None = None,
+        strict_area: bool = False,
+    ):
+        self.api_key = (api_key or os.getenv("PLACES_API_KEY") or "").strip()
         if not self.api_key:
-            raise ValueError("PLACES_API_KEY is required for live Google Places discovery.")
+            raise GoogleApiFatalError("PLACES_API_KEY fehlt. Trage deinen Google-Key in die Datei .env ein.")
+        self.max_requests = max_requests
+        self.strict_area = strict_area
+        self.request_count = 0
         self.timeout = timeout
         self.max_retries = max_retries
 
@@ -190,6 +258,9 @@ class GooglePlacesClient:
         }
         last_error: Exception | None = None
         for attempt in range(self.max_retries):
+            if self.max_requests is not None and self.request_count >= self.max_requests:
+                raise RequestLimitReached(f"Limit von {self.max_requests} Google-Anfragen erreicht.")
+            self.request_count += 1
             try:
                 response = requests.post(url, json=payload, headers=headers, timeout=self.timeout)
             except requests.RequestException as exc:
@@ -198,9 +269,13 @@ class GooglePlacesClient:
                     time.sleep(2**attempt)
                     continue
                 raise
-            if response.status_code in {429, 500, 502, 503, 504} and attempt < self.max_retries - 1:
+            if response.status_code in RETRY_STATUS_CODES and attempt < self.max_retries - 1:
                 time.sleep(2**attempt)
                 continue
+            if 400 <= response.status_code < 500 and response.status_code != 429:
+                raise GoogleApiFatalError(
+                    f"Google lehnt die Anfrage ab (HTTP {response.status_code}): {_error_message(response)}"
+                )
             response.raise_for_status()
             data = response.json()
             if "error" in data:
@@ -213,6 +288,10 @@ class GooglePlacesClient:
             return data
         raise RuntimeError(f"Google Places API retry loop exhausted: {last_error}")
 
+    def check_access(self) -> None:
+        """Eine einzelne Minimalanfrage, die nur Place IDs abruft."""
+        self._post(TEXT_SEARCH_URL, {"textQuery": "Berlin", "pageSize": 1}, "places.id")
+
     def text_search(self, keyword: str, tile: Tile, included_type: str = "") -> list[dict[str, Any]]:
         lat, lon = tile.center
         payload: dict[str, Any] = {
@@ -221,18 +300,31 @@ class GooglePlacesClient:
             "regionCode": "DE",
             "pageSize": 20,
             "includePureServiceAreaBusinesses": False,
-            "locationBias": {
+        }
+        if self.strict_area:
+            payload["locationRestriction"] = {
+                "rectangle": {
+                    "low": {"latitude": tile.south, "longitude": tile.west},
+                    "high": {"latitude": tile.north, "longitude": tile.east},
+                }
+            }
+        else:
+            payload["locationBias"] = {
                 "circle": {
                     "center": {"latitude": lat, "longitude": lon},
                     "radius": float(tile.radius_m),
                 }
-            },
-        }
+            }
         if included_type:
             payload["includedType"] = included_type
         places: list[dict[str, Any]] = []
         while True:
-            data = self._post(TEXT_SEARCH_URL, payload, TEXT_SEARCH_FIELD_MASK)
+            try:
+                data = self._post(TEXT_SEARCH_URL, payload, TEXT_SEARCH_FIELD_MASK)
+            except Exception as exc:
+                if places:
+                    raise PartialSearchError(places, exc) from exc
+                raise
             places.extend(data.get("places", []))
             token = data.get("nextPageToken")
             if not token:
@@ -255,12 +347,13 @@ def discover_google_places(
     split_min_new_ratio: float = 0.15,
     included_type: str = "",
     client: GooglePlacesClient | None = None,
-) -> list[dict[str, Any]]:
+) -> DiscoveryResult:
     client = client or GooglePlacesClient()
     raw_path = Path(raw_dir)
     raw_path.mkdir(parents=True, exist_ok=True)
     checkpoints = CheckpointStore(checkpoint_path)
-    all_results: list[dict[str, Any]] = []
+    outcome = DiscoveryResult()
+    consecutive_errors = 0
     seen_place_ids: set[str] = set()
     base_tiles = list(tiles)
     if limit_tiles is not None:
@@ -272,6 +365,8 @@ def discover_google_places(
         while queue:
             tile = queue.pop(0)
             checkpoint = checkpoints.get(keyword, tile)
+            if checkpoint and checkpoint.get("included_type", included_type) != included_type:
+                checkpoint = None  # Mit anderer Google-Kategorie gesucht: neu abfragen.
             if resume and checkpoint and checkpoint.get("status") == "done":
                 skipped_place_ids = _read_raw_place_ids(_raw_file_for(raw_path, keyword, tile))
                 keyword_seen_place_ids.update(skipped_place_ids)
@@ -282,8 +377,13 @@ def discover_google_places(
                 continue
             LOGGER.info("discover keyword=%s tile=%s depth=%s", keyword, tile.id, tile.depth)
             checkpoints.write(keyword, tile, "started")
+            partial: PartialSearchError | None = None
             try:
-                results = client.text_search(keyword, tile, included_type=included_type)
+                try:
+                    results = client.text_search(keyword, tile, included_type=included_type)
+                except PartialSearchError as exc:
+                    partial = exc
+                    results = exc.places
                 place_ids = [place.get("id") for place in results if place.get("id")]
                 keyword_new_ids = [place_id for place_id in place_ids if place_id not in keyword_seen_place_ids]
                 keyword_known_ids = len(place_ids) - len(keyword_new_ids)
@@ -310,7 +410,15 @@ def discover_google_places(
                     raw_file,
                     (json.dumps(record, ensure_ascii=False) + "\n" for record in enriched),
                 )
-                all_results.extend(enriched)
+                outcome.records.extend(enriched)
+                if partial:
+                    # Nicht "done": Die Kachel wird beim naechsten Lauf vollstaendig wiederholt.
+                    checkpoints.write(keyword, tile, "partial", result_count=len(results), error=str(partial))
+                    LOGGER.warning(
+                        "partial result saved keyword=%s tile=%s count=%s error=%s", keyword, tile.id, len(results), partial
+                    )
+                    raise partial.cause
+                consecutive_errors = 0
                 split = len(results) >= dense_threshold and tile.depth < max_split_depth
                 if smart_split and split and tile.depth > 0:
                     unique_place_ids = set(place_ids)
@@ -329,15 +437,30 @@ def discover_google_places(
                             split_min_new_place_ids,
                             split_min_new_ratio,
                         )
-                checkpoints.write(keyword, tile, "done", result_count=len(results), split=split)
+                checkpoints.write(keyword, tile, "done", result_count=len(results), split=split, included_type=included_type)
                 LOGGER.info("checkpoint done keyword=%s tile=%s split=%s", keyword, tile.id, split)
                 if split:
                     LOGGER.info("split keyword=%s tile=%s count=%s", keyword, tile.id, len(results))
                     queue.extend(tile.split())
+            except RequestLimitReached as exc:
+                LOGGER.warning("%s", exc)
+                outcome.limit_reached = True
+                return outcome
+            except GoogleApiFatalError as exc:
+                if not partial:
+                    checkpoints.write(keyword, tile, "error", error=str(exc))
+                raise
             except Exception as exc:
                 LOGGER.warning("discovery failed keyword=%s tile=%s error=%s", keyword, tile.id, exc)
-                checkpoints.write(keyword, tile, "error", error=str(exc))
-    return all_results
+                if not partial:
+                    checkpoints.write(keyword, tile, "error", error=str(exc))
+                outcome.errors += 1
+                consecutive_errors += 1
+                if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+                    raise GoogleApiFatalError(
+                        f"{MAX_CONSECUTIVE_ERRORS} Google-Abfragen in Folge fehlgeschlagen. Letzter Fehler: {exc}"
+                    ) from exc
+    return outcome
 
 
 def read_raw_google_places(raw_dir: str | Path = "data/raw/google_places") -> list[dict[str, Any]]:

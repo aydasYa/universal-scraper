@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from scraper.config import BranchConfig
+from scraper.discovery.areas import load_areas
 from scraper.enrichment.contacts import enrich_contacts
 from scraper.export.xlsx import export_final_workbooks, export_keyword_statistics
 from scraper.matching.deduplicate import deduplicate_records
@@ -17,11 +18,59 @@ from scraper.storage import atomic_write_lines
 LOGGER = logging.getLogger(__name__)
 
 
+COUNTRY_NAMES = {
+    "deutschland": "DE",
+    "germany": "DE",
+    "österreich": "AT",
+    "austria": "AT",
+    "schweiz": "CH",
+    "switzerland": "CH",
+    "liechtenstein": "LI",
+    "frankreich": "FR",
+    "france": "FR",
+    "luxemburg": "LU",
+    "luxembourg": "LU",
+    "belgien": "BE",
+    "belgium": "BE",
+    "niederlande": "NL",
+    "netherlands": "NL",
+    "dänemark": "DK",
+    "denmark": "DK",
+    "polen": "PL",
+    "poland": "PL",
+    "tschechien": "CZ",
+    "czechia": "CZ",
+}
+
+
+class NoRawDataError(RuntimeError):
+    """Ohne Rohdaten werden keine Ausgabedateien geschrieben."""
+
+
+def _country(details: dict[str, Any], address: str) -> str:
+    """ISO-Laendercode oder leer, wenn Google kein Land liefert."""
+    for component in details.get("addressComponents", details.get("address_components", [])):
+        if "country" in component.get("types", []):
+            code = component.get("shortText") or component.get("short_name") or ""
+            if code:
+                return code.upper()
+    return COUNTRY_NAMES.get(address.rsplit(",", 1)[-1].strip().lower(), "")
+
+
 def _component(details: dict[str, Any], kind: str) -> str:
     for component in details.get("addressComponents", details.get("address_components", [])):
         if kind in component.get("types", []):
             return component.get("longText") or component.get("long_name", "")
     return ""
+
+
+def _districts(details: dict[str, Any]) -> str:
+    names = [
+        component.get("longText") or component.get("long_name", "")
+        for component in details.get("addressComponents", details.get("address_components", []))
+        if any(kind.startswith(("sublocality", "neighborhood")) for kind in component.get("types", []))
+    ]
+    return ", ".join(dict.fromkeys(name for name in names if name))
 
 
 def _display_name(place: dict[str, Any]) -> str:
@@ -56,7 +105,9 @@ def record_from_google_raw(raw: dict[str, Any]) -> PlaceRecord:
         hausnummer=hausnummer,
         plz=_component(details, "postal_code"),
         ort=_component(details, "locality") or _component(details, "postal_town"),
+        ortsteil=_districts(details),
         bundesland=_component(details, "administrative_area_level_1"),
+        land=_country(details, address),
         telefon=details.get("nationalPhoneNumber") or details.get("formatted_phone_number", ""),
         telefon_international=details.get("internationalPhoneNumber") or details.get("international_phone_number", ""),
         website=website,
@@ -157,6 +208,8 @@ def process_raw_to_outputs(
     LOGGER.info("loading raw Google Places records from %s", raw_dir)
     raw_records = load_raw_records(raw_dir)
     LOGGER.info("loaded %s raw records", len(raw_records))
+    if not raw_records:
+        raise NoRawDataError(f"Keine Rohdaten in {raw_dir} gefunden. Vorhandene Excel-Dateien bleiben unveraendert.")
     records = [record_from_google_raw(raw) for raw in raw_records]
     LOGGER.info("deduplicating records")
     deduped, discarded_duplicates = deduplicate_records(records, config.search_terms)
@@ -173,8 +226,9 @@ def process_raw_to_outputs(
     komplett: list[PlaceRecord] = []
     manuell: list[PlaceRecord] = []
     aussortiert: list[PlaceRecord] = list(discarded_duplicates)
+    resolved_areas = load_areas(config.areas_path) if config.areas else {}
     for record in deduped:
-        classify_record(record, config)
+        classify_record(record, config, resolved_areas)
         if record.klassifizierung == "komplett":
             komplett.append(record)
         elif record.klassifizierung == "manuelle_pruefung":

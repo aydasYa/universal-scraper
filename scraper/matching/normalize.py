@@ -37,6 +37,20 @@ def normalize_city(value: str | None) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def fold_area(value: str | None) -> str:
+    text = (value or "").lower()
+    for umlaut, plain in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.replace(umlaut, plain)
+    text = re.sub(r"[^a-z0-9]+", " ", text).strip()
+    return re.sub(r"^(?:stadtbezirk|stadtteil|ortsteil|bezirk) ", "", text)
+
+
+def area_matches(entry: str, name: str) -> bool:
+    """ "Frankfurt" passt zu "Frankfurt am Main", aber "Halle" nicht zu "Hallenberg"."""
+    wanted, found = fold_area(entry), fold_area(name)
+    return bool(wanted) and (found == wanted or found.startswith(wanted + " "))
+
+
 def normalize_phone(value: str | None) -> str:
     raw = value or ""
     digits = re.sub(r"\D+", "", raw)

@@ -6,7 +6,7 @@ Es ist fuer dich geschrieben, wenn du wenig Python-Erfahrung hast und trotzdem v
 
 ## Was macht das Projekt?
 
-Das Projekt sammelt Friseur- und Barbershop-Standorte in Deutschland.
+Das Projekt sammelt Standorte einer Branche in Deutschland. Die Branche steht in `config/active.yaml`; die Beispiele hier zeigen Friseure.
 
 Eine fertige Zeile soll immer ein echter physischer Standort sein.
 
@@ -57,7 +57,7 @@ Google wird pro Suchbegriff und Gebietskachel gefragt.
 Die Rohdaten landen hier:
 
 ```text
-data/raw/google_places/
+data/projects/<slug>/raw/google_places/
 ```
 
 ### Schritt 2: Gleiche Google Place IDs werden zusammengefuehrt
@@ -148,10 +148,10 @@ Am Ende werden Excel-Dateien geschrieben.
 Finale Dateien:
 
 ```text
-data/final/alles_komplett.xlsx
-data/final/manuelle_pruefung.xlsx
-data/final/aussortiert.xlsx
-data/reports/keyword_statistik.xlsx
+data/projects/<slug>/final/alles_komplett.xlsx
+data/projects/<slug>/final/manuelle_pruefung.xlsx
+data/projects/<slug>/final/aussortiert.xlsx
+data/projects/<slug>/reports/keyword_statistik.xlsx
 ```
 
 ## Die wichtigsten Befehle
@@ -187,8 +187,10 @@ python main.py enrich --contact-workers 4 --contact-timeout 5
 ### Kleiner sicherer Test
 
 ```bash
-python main.py test
+python main.py run
 ```
+
+Vorher in `config/active.yaml` `TESTLAUF: true` setzen und unter `ORTE` einen Ort eintragen.
 
 ### Deutschlandlauf planen
 
@@ -199,7 +201,7 @@ python main.py plan
 ### Echter Deutschlandlauf
 
 ```bash
-python main.py --country germany --full-run --resume
+python main.py run
 ```
 
 Dieser Befehl kann kostenpflichtige Google-API-Aufrufe ausloesen.
@@ -209,7 +211,7 @@ Dieser Befehl kann kostenpflichtige Google-API-Aufrufe ausloesen.
 Hier ist die wichtigste Ordnerstruktur.
 
 ```text
-scraper-friseure/
+universal-scraper/
   main.py
   run.py
   README.md
@@ -217,7 +219,8 @@ scraper-friseure/
   requirements.txt
   .env.example
   config/
-    friseure.yaml
+    active.yaml
+    examples/
   scraper/
     config.py
     costs.py
@@ -236,13 +239,16 @@ scraper-friseure/
       relevance.py
   tests/
     test_pipeline.py
+    test_safety.py
   data/
-    raw/
-      google_places/
-    processed/
-    final/
-    reports/
-    checkpoints/
+    projects/
+      <slug>/
+        raw/google_places/
+        processed/
+        final/
+        reports/
+        checkpoints/
+        test/
 ```
 
 ## Was machen die Dateien?
@@ -290,7 +296,7 @@ Interne Projektregeln fuer Codex/Agenten.
 
 Dort steht zum Beispiel:
 
-- aktive Branche ist `Friseure`
+- die aktive Branche steht in `config/active.yaml`
 - aktive Quelle ist Google Places API (New)
 - keine neuen Keywords ohne ausdrueckliche Entscheidung
 - ein finaler Datensatz ist ein physischer Standort
@@ -324,21 +330,23 @@ Die echte `.env` sollte nicht ins Repository.
 
 ## Ordner `config/`
 
-### `config/friseure.yaml`
+### `config/active.yaml`
 
 Hier steht die aktive Branchen-Konfiguration.
 
 Aktuell:
 
 ```yaml
-slug: friseure
-name: Friseure
+project:
+  slug: friseursalons_de
+  name: Friseursalons Deutschland
 
-search_terms:
-  - Herrenfriseur
-  - Barbershop
-  - Damenfriseur
-  - Friseursalon
+search:
+  terms:
+    - Herrenfriseur
+    - Barbershop
+    - Damenfriseur
+    - Friseursalon
 ```
 
 Diese Suchbegriffe bestimmen, wonach bei Google gesucht wird.
@@ -353,7 +361,7 @@ Liest die YAML-Konfiguration.
 
 Einfach gesagt:
 
-Es macht aus `config/friseure.yaml` ein Python-Objekt, mit dem der Rest des Projekts arbeiten kann.
+Es macht aus `config/active.yaml` ein Python-Objekt, mit dem der Rest des Projekts arbeiten kann.
 
 ### `scraper/costs.py`
 
@@ -428,7 +436,6 @@ Hier stehen:
 - Google API URL
 - FieldMask
 - Deutschland-Kacheln
-- Berlin-Testkachel
 - Checkpoint fuer Google-Discovery
 - Retry-Logik bei API-Fehlern
 - Speichern der Rohdaten
@@ -436,7 +443,7 @@ Hier stehen:
 Rohdaten werden geschrieben nach:
 
 ```text
-data/raw/google_places/
+data/projects/<slug>/raw/google_places/
 ```
 
 ## Ordner `scraper/enrichment/`
@@ -459,7 +466,7 @@ Es prueft typische Seiten wie:
 Es speichert Fortschritt hier:
 
 ```text
-data/checkpoints/contact_enrichment.jsonl
+data/projects/<slug>/checkpoints/contact_enrichment.jsonl
 ```
 
 Damit muss eine Website beim naechsten Lauf nicht nochmal geprueft werden.
@@ -555,7 +562,7 @@ Oder mit deiner venv:
 
 Dieser Ordner enthaelt Daten und Ergebnisse.
 
-### `data/raw/google_places/`
+### `data/projects/<slug>/raw/google_places/`
 
 Hier liegen die rohen Google-Ergebnisse.
 
@@ -567,19 +574,19 @@ Alltagsbefehl:
 python main.py export
 ```
 
-### `data/processed/`
+### `data/projects/<slug>/processed/`
 
 Hier liegt eine verarbeitete Zwischenversion.
 
 Datei:
 
 ```text
-data/processed/standorte.jsonl
+data/projects/<slug>/processed/standorte.jsonl
 ```
 
 Das ist praktisch fuer Debugging oder spaetere Weiterverarbeitung.
 
-### `data/final/`
+### `data/projects/<slug>/final/`
 
 Hier liegen die wichtigsten Excel-Dateien.
 
@@ -589,7 +596,7 @@ manuelle_pruefung.xlsx
 aussortiert.xlsx
 ```
 
-### `data/reports/`
+### `data/projects/<slug>/reports/`
 
 Hier liegen Auswertungen.
 
@@ -601,7 +608,7 @@ keyword_statistik.xlsx
 
 Diese Datei zeigt, wie stark sich die Suchbegriffe ueberschneiden und welche Keywords zusaetzliche Treffer bringen.
 
-### `data/checkpoints/`
+### `data/projects/<slug>/checkpoints/`
 
 Hier merkt sich das Projekt Fortschritt.
 
@@ -717,7 +724,7 @@ python main.py plan
 Nicht nutzen, wenn du keine API-Kosten willst:
 
 ```bash
-python main.py --country germany --full-run --resume
+python main.py run
 ```
 
 ### Ich will sehen, was passiert

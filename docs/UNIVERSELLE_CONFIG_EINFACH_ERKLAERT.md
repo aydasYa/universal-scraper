@@ -8,6 +8,9 @@ Du steuerst die aktive Suche ueber:
 config/active.yaml
 ```
 
+> Hinweis: Das aktuelle Format mit `DE_WEIT` und `ORTE` steht in der [README](../README.md#config-einstellen).
+> Unten ist das aeltere Format beschrieben. Es funktioniert weiter.
+
 ## Wichtigste Idee
 
 Ein Projekt ist nicht ein einzelner Suchbegriff.
@@ -167,13 +170,15 @@ Zum Wechseln kannst du den Inhalt einer Vorlage in diese Datei uebernehmen:
 config/active.yaml
 ```
 
+Oder ohne Aenderung an `active.yaml` pro Befehl: `python main.py plan --project juweliere_de`.
+
 Danach funktionieren die normalen Befehle:
 
 ```bash
 python main.py plan
 python main.py export
 python main.py enrich
-python main.py --country germany --full-run --resume
+python main.py run
 ```
 
 ## Welche Datenordner werden genutzt?
@@ -230,7 +235,7 @@ python main.py plan
 3. Wenn wirklich Google abgefragt werden soll:
 
 ```bash
-python main.py --country germany --full-run --resume
+python main.py run
 ```
 
 4. Wenn Rohdaten vorhanden sind:
